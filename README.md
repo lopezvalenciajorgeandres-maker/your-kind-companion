@@ -41,6 +41,36 @@ La URL cambia en cada ejecución y deja de funcionar al cerrar el proceso (Ctrl+
 
 En la misma red Wi-Fi también puedes usar `http://<IP-de-tu-PC>:8080` sin túnel.
 
+## Publicar en internet (Vercel)
+
+El proyecto ya está configurado para Vercel (`nitro: { preset: "vercel" }` y `vercel.json`).
+El build genera `.vercel/output`, que Vercel detecta automáticamente.
+
+1. Entra a [vercel.com](https://vercel.com) y crea la cuenta con **Continue with GitHub**.
+2. **Add New → Project** e importa `your-kind-companion`.
+3. Antes de pulsar Deploy, abre **Environment Variables** y añade estas tres:
+
+   | Nombre | Valor |
+   | --- | --- |
+   | `SUPABASE_URL` | `https://tjiybeymcukkauoyfosd.supabase.co` |
+   | `SUPABASE_PUBLISHABLE_KEY` | la clave publicable (está en `.env`) |
+   | `SUPABASE_SERVICE_ROLE_KEY` | la clave secreta (está en `.env.local`, **no** en el repo) |
+
+   Son obligatorias: las funciones de servidor las leen en tiempo de ejecución y
+   `.env` solo existe durante el build.
+
+4. **Deploy**. Al terminar tendrás una URL fija tipo `https://<proyecto>.vercel.app`.
+5. En Supabase → **Authentication → URL Configuration** añade esa URL:
+   - *Site URL*: `https://<proyecto>.vercel.app`
+   - *Redirect URLs*: `https://<proyecto>.vercel.app/**`
+
+   Sin este paso el login con Google falla al volver a la app.
+
+Cada `git push` a `main` vuelve a desplegar solo.
+
+> El proyecto de Supabase en plan gratuito se **pausa** tras unas semanas sin uso y la
+> app deja de funcionar hasta reactivarlo desde el panel de Supabase.
+
 ## Autenticación
 
 - **Correo y contraseña**: activo. Supabase envía un correo de confirmación al registrarse.

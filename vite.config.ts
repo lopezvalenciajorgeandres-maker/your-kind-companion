@@ -20,6 +20,11 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  nitro: {
+    // El despliegue es en Vercel. Sin esto, nitro construiría para Cloudflare,
+    // que era el destino por defecto heredado de Lovable.
+    preset: "vercel",
+  },
   vite: {
     server: {
       // Permite abrir el dev server a través de un túnel público (npm run share).
