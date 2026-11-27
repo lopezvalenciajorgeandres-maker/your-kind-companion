@@ -50,6 +50,7 @@ type ApptRow = {
   starts_at: string;
   status: string;
   price_cents: number | null;
+  treatment_id: string | null;
   client: { id: string; full_name: string; last_name: string | null } | null;
   service: { id: string; name: string; price_cents: number } | null;
 };
@@ -67,7 +68,14 @@ export type Receivable = {
   balance_cents: number;
 };
 
-/** Citas de la agenda con su estado de cobro (total, abonado y saldo pendiente). */
+/**
+ * Citas sueltas de la agenda con su estado de cobro (total, abonado y saldo).
+ *
+ * Deja fuera las citas que pertenecen a un tratamiento por sesiones: ahi el dinero
+ * lo lleva el tratamiento (treatments.total_cents), no la cita. Si se contaran las
+ * dos cosas, la cartera saldria duplicada. Para el total de cartera hay que sumar
+ * esto y el saldo de los tratamientos abiertos.
+ */
 export const listReceivables = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<Receivable[]> => {
@@ -76,7 +84,7 @@ export const listReceivables = createServerFn({ method: "GET" })
       context.supabase
         .from("appointments")
         .select(
-          "id, starts_at, status, price_cents, client:clients(id, full_name, last_name), service:services(id, name, price_cents)",
+          "id, starts_at, status, price_cents, treatment_id, client:clients(id, full_name, last_name), service:services(id, name, price_cents)",
         )
         .eq("business_id", businessId)
         .neq("status", "cancelled")
@@ -98,22 +106,24 @@ export const listReceivables = createServerFn({ method: "GET" })
       paidBy.set(p.appointment_id, (paidBy.get(p.appointment_id) ?? 0) + (p.amount_cents ?? 0));
     }
 
-    return ((appts ?? []) as unknown as ApptRow[]).map((a) => {
-      const total = a.price_cents ?? a.service?.price_cents ?? 0;
-      const paid = paidBy.get(a.id) ?? 0;
-      return {
-        appointment_id: a.id,
-        starts_at: a.starts_at,
-        status: a.status,
-        client_id: a.client?.id ?? null,
-        client_name: [a.client?.full_name, a.client?.last_name].filter(Boolean).join(" ") || "Sin cliente",
-        service_id: a.service?.id ?? null,
-        service_name: a.service?.name ?? "Sin servicio",
-        total_cents: total,
-        paid_cents: paid,
-        balance_cents: Math.max(0, total - paid),
-      };
-    });
+    return ((appts ?? []) as unknown as ApptRow[])
+      .filter((a) => !a.treatment_id)
+      .map((a) => {
+        const total = a.price_cents ?? a.service?.price_cents ?? 0;
+        const paid = paidBy.get(a.id) ?? 0;
+        return {
+          appointment_id: a.id,
+          starts_at: a.starts_at,
+          status: a.status,
+          client_id: a.client?.id ?? null,
+          client_name: [a.client?.full_name, a.client?.last_name].filter(Boolean).join(" ") || "Sin cliente",
+          service_id: a.service?.id ?? null,
+          service_name: a.service?.name ?? "Sin servicio",
+          total_cents: total,
+          paid_cents: paid,
+          balance_cents: Math.max(0, total - paid),
+        };
+      });
   });
 
 export const updatePayment = createServerFn({ method: "POST" })

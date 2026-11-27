@@ -72,12 +72,18 @@ function Payments() {
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
     const all = payments.data ?? [];
+    // La cartera son dos cosas: las citas sueltas sin cobrar y el saldo de los
+    // tratamientos por sesiones. listReceivables ya excluye las citas que
+    // pertenecen a un tratamiento, asi que aqui no hay doble conteo.
+    const treatmentDebt = (treatments.data ?? [])
+      .filter((t) => t.status !== "closed")
+      .reduce((a, t) => a + t.balance_cents, 0);
     return {
       month: all.filter((p) => p.paid_at >= monthStart).reduce((a, p) => a + (p.amount_cents ?? 0), 0),
-      cartera: pending.reduce((a, r) => a + r.balance_cents, 0),
+      cartera: pending.reduce((a, r) => a + r.balance_cents, 0) + treatmentDebt,
       count: all.length,
     };
-  }, [payments.data, pending]);
+  }, [payments.data, pending, treatments.data]);
 
   const byClient = useMemo(() => {
     const map = new Map<string, { name: string; balance: number; items: Receivable[] }>();

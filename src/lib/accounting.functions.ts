@@ -183,7 +183,7 @@ export const profitReport = createServerFn({ method: "GET" })
     const start = new Date(`${data.from}T00:00:00`).toISOString();
     const end = new Date(`${data.to}T23:59:59`).toISOString();
 
-    const [payRes, expRes, apptRes, allPayRes] = await Promise.all([
+    const [payRes, expRes, apptRes, allPayRes, treatRes, treatPayRes] = await Promise.all([
       context.supabase
         .from("payments")
         .select("amount_cents, method, paid_at, service:services(name)")
@@ -200,7 +200,7 @@ export const profitReport = createServerFn({ method: "GET" })
         .limit(2000),
       context.supabase
         .from("appointments")
-        .select("id, price_cents, service:services(price_cents)")
+        .select("id, price_cents, treatment_id, service:services(price_cents)")
         .eq("business_id", businessId)
         .neq("status", "cancelled")
         .limit(2000),
@@ -210,11 +210,25 @@ export const profitReport = createServerFn({ method: "GET" })
         .eq("business_id", businessId)
         .not("appointment_id", "is", null)
         .limit(5000),
+      context.supabase
+        .from("treatments")
+        .select("id, total_cents")
+        .eq("business_id", businessId)
+        .neq("status", "closed")
+        .limit(2000),
+      context.supabase
+        .from("payments")
+        .select("treatment_id, amount_cents")
+        .eq("business_id", businessId)
+        .not("treatment_id", "is", null)
+        .limit(5000),
     ]);
     if (payRes.error) throw new Error(payRes.error.message);
     if (expRes.error) throw new Error(expRes.error.message);
     if (apptRes.error) throw new Error(apptRes.error.message);
     if (allPayRes.error) throw new Error(allPayRes.error.message);
+    if (treatRes.error) throw new Error(treatRes.error.message);
+    if (treatPayRes.error) throw new Error(treatPayRes.error.message);
 
     const byService = new Map<string, number>();
     const byMethod = new Map<string, number>();
@@ -252,12 +266,25 @@ export const profitReport = createServerFn({ method: "GET" })
       if (!p.appointment_id) continue;
       paidBy.set(p.appointment_id, (paidBy.get(p.appointment_id) ?? 0) + (p.amount_cents ?? 0));
     }
+    // La cartera son las citas sueltas sin cobrar mas el saldo de los tratamientos
+    // por sesiones abiertos. Las citas que pertenecen a un tratamiento se saltan:
+    // su dinero ya lo lleva treatments.total_cents y si no, saldria duplicado.
     let receivable = 0;
     for (const a of (apptRes.data ?? []) as unknown as Array<{
-      id: string; price_cents: number | null; service: { price_cents: number } | null;
+      id: string; price_cents: number | null; treatment_id: string | null; service: { price_cents: number } | null;
     }>) {
+      if (a.treatment_id) continue;
       const total = a.price_cents ?? a.service?.price_cents ?? 0;
       receivable += Math.max(0, total - (paidBy.get(a.id) ?? 0));
+    }
+
+    const paidByTreatment = new Map<string, number>();
+    for (const p of treatPayRes.data ?? []) {
+      if (!p.treatment_id) continue;
+      paidByTreatment.set(p.treatment_id, (paidByTreatment.get(p.treatment_id) ?? 0) + (p.amount_cents ?? 0));
+    }
+    for (const t of treatRes.data ?? []) {
+      receivable += Math.max(0, (t.total_cents ?? 0) - (paidByTreatment.get(t.id) ?? 0));
     }
 
     return {

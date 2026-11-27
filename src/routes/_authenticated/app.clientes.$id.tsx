@@ -1,4 +1,4 @@
-﻿import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -61,7 +61,7 @@ function ClientDetail() {
       <div className="mt-4">
         <PageHeader
           title={`${client.full_name} ${client.last_name ?? ""}`}
-          subtitle={[client.whatsapp || client.phone, client.email, client.source].filter(Boolean).join(" Â· ")}
+          subtitle={[client.whatsapp || client.phone, client.email, client.source].filter(Boolean).join(" · ")}
           action={
             <div className="flex flex-wrap items-center gap-2">
             <button
@@ -99,8 +99,8 @@ function ClientDetail() {
         <StatCard label="Total gastado" value={formatMoney(spent, tenant.currency)} icon={Wallet} />
         <StatCard label="Citas totales" value={data?.appointments.length ?? 0} icon={CalendarDays} />
         <StatCard
-          label="Ãšltima visita"
-          value={data?.appointments?.[0] ? new Date(data.appointments[0].starts_at).toLocaleDateString("es-ES") : "â€”"}
+          label="Última visita"
+          value={data?.appointments?.[0] ? new Date(data.appointments[0].starts_at).toLocaleDateString("es-ES") : "—"}
           icon={Star}
         />
       </div>
@@ -158,7 +158,7 @@ function ClientDetail() {
           {(groups.data ?? []).length === 0 && (
             <EmptyState
               title="Sin valoraciones registradas"
-              body="Se crean solas al marcar como realizada la primera y la Ãºltima sesiÃ³n de un tratamiento."
+              body="Se crean solas al marcar como realizada la primera y la última sesión de un tratamiento."
             />
           )}
           {(groups.data ?? []).map((g) => {
@@ -185,7 +185,7 @@ function ClientDetail() {
                   </button>
                 ) : (
                   <span className="text-xs text-muted-foreground">
-                    {g.inicial ? "Falta la valoraciÃ³n final" : "Falta la valoraciÃ³n inicial"}
+                    {g.inicial ? "Falta la valoración final" : "Falta la valoración inicial"}
                   </span>
                 )}
               </div>
@@ -240,7 +240,7 @@ function ClientDetail() {
                 <div key={p.id} className="p-4 flex items-center justify-between text-sm">
                   <div>
                     <div className="font-medium">{formatMoney(p.amount_cents, tenant.currency)}</div>
-                    <div className="text-xs text-muted-foreground">{p.method} Â· {p.status}</div>
+                    <div className="text-xs text-muted-foreground">{p.method} · {p.status}</div>
                   </div>
                   <div className="text-xs text-muted-foreground">{new Date(p.paid_at).toLocaleDateString("es-ES")}</div>
                 </div>
@@ -259,14 +259,14 @@ function ClientDetail() {
                   await addNote({ data: { client_id: id, body: note.trim(), private: true } });
                   setNote("");
                   qc.invalidateQueries({ queryKey: ["client", id] });
-                  toast.success("Nota aÃ±adida");
+                  toast.success("Nota añadida");
                 } catch (err) {
                   toast.error(err instanceof Error ? err.message : "Error");
                 }
               }}
             >
               <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Alergias, preferencias, resultados..." />
-              <button className={btnPrimary}>AÃ±adir</button>
+              <button className={btnPrimary}>Añadir</button>
             </form>
             <div className="mt-4 space-y-3">
               {(data?.notes ?? []).map((n) => (
