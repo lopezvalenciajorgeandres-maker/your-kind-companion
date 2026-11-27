@@ -43,8 +43,16 @@ En la misma red Wi-Fi también puedes usar `http://<IP-de-tu-PC>:8080` sin túne
 
 ## Publicar en internet (Vercel)
 
+**La app está publicada en https://your-kind-companion-casami1.vercel.app**
+(el subdominio lleva sufijo porque `your-kind-companion.vercel.app` ya estaba tomado).
+Cada `git push` a `main` la vuelve a desplegar sola.
+
 El proyecto ya está configurado para Vercel (`nitro: { preset: "vercel" }` y `vercel.json`).
 El build genera `.vercel/output`, que Vercel detecta automáticamente.
+
+Vercel **bloquea el despliegue** si alguna dependencia tiene un aviso de seguridad crítico.
+Si un deploy falla en 1 segundo con un mensaje tipo `X contains a known …`, hay que actualizar
+ese paquete (`npm audit` para ver cuál y a qué versión).
 
 1. Entra a [vercel.com](https://vercel.com) y crea la cuenta con **Continue with GitHub**.
 2. **Add New → Project** e importa `your-kind-companion`.
@@ -93,6 +101,6 @@ Para cambios nuevos, crea una migración y aplícala con el MCP de Supabase desd
 | ----------------- | ---------------------------------------------- |
 | `npm run dev`     | Servidor de desarrollo en `localhost:8080`     |
 | `npm run share`   | Dev server + enlace público para validar       |
-| `npm run build`   | Build de producción (Nitro, target Cloudflare) |
+| `npm run build`   | Build de producción (Nitro, target Vercel)     |
 | `npm run preview` | Sirve el build de producción                   |
 | `npm run lint`    | ESLint                                         |
