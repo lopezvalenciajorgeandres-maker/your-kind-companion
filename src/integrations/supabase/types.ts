@@ -407,6 +407,38 @@ export type Database = {
           },
         ]
       }
+      booking_attempts: {
+        Row: {
+          business_id: string
+          created_at: string
+          id: string
+          ip_hash: string | null
+          phone_hash: string | null
+        }
+        Insert: {
+          business_id: string
+          created_at?: string
+          id?: string
+          ip_hash?: string | null
+          phone_hash?: string | null
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          id?: string
+          ip_hash?: string | null
+          phone_hash?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "booking_attempts_business_id_fkey"
+            columns: ["business_id"]
+            isOneToOne: false
+            referencedRelation: "businesses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       business_hours: {
         Row: {
           break_end: string | null

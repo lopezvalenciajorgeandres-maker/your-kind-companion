@@ -89,6 +89,40 @@ Cada `git push` a `main` vuelve a desplegar solo.
 - En Supabase → Authentication → URL Configuration agrega a *Redirect URLs*: `http://localhost:8080/**`
   y la URL pública que uses (por ejemplo `https://*.trycloudflare.com/**`).
 
+## Reserva online (`/booking/<slug>`)
+
+Página pública, sin contraseña: la puede llamar cualquiera en internet. Por eso:
+
+- **Las horas se calculan en la zona del negocio**, nunca en la del servidor.
+  Vercel ejecuta en UTC, así que `new Date("2026-12-08T09:00:00")` (sin la `Z`)
+  daba las 04:00 de Colombia. La zona vive en `businesses.timezone`, se edita en
+  Ajustes → Negocio, y todas las conversiones pasan por `src/lib/timezone.ts`.
+  **Nunca** construyas una hora de cita sin pasar por ahí.
+- **El servidor vuelve a calcular las horas libres antes de guardar**
+  (`computeSlots` en `src/lib/booking.functions.ts`). Si la hora pedida no está
+  en la lista, se rechaza. Eso cubre de una vez el horario de atención, el
+  descanso, los días bloqueados, las fechas pasadas y los choques con otra cita.
+  No hace falta añadir validaciones sueltas: basta con que la hora esté o no.
+- **Hay un límite de reservas** en `src/lib/booking-guard.server.ts`, contado en
+  la tabla `booking_attempts`. El contador **no puede** vivir en memoria: Vercel
+  atiende cada petición en una instancia distinta. De la clienta solo se guarda
+  un HMAC del teléfono y de la IP, y se purga a las 48 h.
+- **Una reserva solo se engancha a una ficha existente si coinciden teléfono y
+  nombre.** Antes bastaba acertar el teléfono para colar una cita en la historia
+  clínica de otra paciente.
+
+## Cabeceras de seguridad
+
+Van en `vercel.json` y solo se aplican en Vercel (en `npm run dev` no están).
+Dos cosas que parecen olvidos y son decisiones:
+
+- El `Content-Security-Policy` **no** lleva `script-src` ni `style-src`. TanStack
+  Start hidrata con scripts y estilos en línea; una CSP estricta dejaría la app
+  en blanco. Las cuatro directivas que hay (`frame-ancestors`, `base-uri`,
+  `object-src`, `form-action`) protegen sin tocar el renderizado.
+- El `Permissions-Policy` **no** bloquea `camera`: las fotos clínicas usan
+  `<input capture="environment">`.
+
 ## Base de datos
 
 El esquema vive en `supabase/migrations/`. Ya está aplicado en el proyecto `tjiybeymcukkauoyfosd`.

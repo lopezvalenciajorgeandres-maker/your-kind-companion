@@ -12,6 +12,7 @@ import { Copy, Trash2 } from "lucide-react";
 import { ImportButton } from "@/components/app/import-button";
 import { BackupButtons } from "@/components/app/backup-buttons";
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone, splitPhone } from "@/lib/country-codes";
+import { DEFAULT_TIMEZONE, TIMEZONES, safeTimezone } from "@/lib/timezone";
 
 export const Route = createFileRoute("/_authenticated/app/ajustes")({ component: Settings });
 
@@ -58,6 +59,7 @@ function BusinessTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const [form, setForm] = useState({
     name: "", business_type: BUSINESS_TYPES[0] as string, description: "", phone: "", whatsapp: "",
     address: "", city: "", country: "", instagram: "", website: "", currency: "COP", logo_url: "",
+    timezone: DEFAULT_TIMEZONE,
   });
   const [waDial, setWaDial] = useState(DEFAULT_COUNTRY_CODE);
   const [waLocal, setWaLocal] = useState("");
@@ -69,6 +71,7 @@ function BusinessTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
       phone: b.phone ?? "", whatsapp: b.whatsapp ?? "", address: b.address ?? "", city: b.city ?? "",
       country: b.country ?? "", instagram: b.instagram ?? "", website: b.website ?? "",
       currency: b.currency ?? "COP", logo_url: b.logo_url ?? "",
+      timezone: safeTimezone(b.timezone),
     });
     const parts = splitPhone(b.whatsapp ?? b.phone);
     setWaDial(parts.code);
@@ -127,6 +130,11 @@ function BusinessTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
             </select>
           </Field>
           <Field label="URL del logo"><input className={inputClass} value={form.logo_url} onChange={set("logo_url")} /></Field>
+          <Field label="Zona horaria" hint="Con esta hora se publican los turnos de la reserva online">
+            <select className={inputClass} value={form.timezone} onChange={set("timezone")}>
+              {TIMEZONES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </Field>
         </div>
         <Field label="Dirección"><input className={inputClass} value={form.address} onChange={set("address")} /></Field>
         <Field label="Descripción"><textarea rows={3} className={inputClass} value={form.description} onChange={set("description")} /></Field>

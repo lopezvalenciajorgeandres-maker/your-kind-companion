@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { findBusinessId, requireBusinessId } from "./tenant";
 import { slugify } from "./plan";
+import { safeTimezone } from "./timezone";
 
 const businessSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -17,6 +18,14 @@ const businessSchema = z.object({
   website: z.string().trim().max(200).optional().nullable(),
   logo_url: z.string().trim().max(500).optional().nullable(),
   currency: z.string().trim().min(3).max(3).default("EUR"),
+  // De esta zona dependen las horas que ofrece la pagina de reservas. Si queda
+  // mal puesta, el servidor publica turnos a horas en las que nadie trabaja.
+  timezone: z
+    .string()
+    .trim()
+    .max(60)
+    .refine((v) => safeTimezone(v) === v, "Zona horaria no válida")
+    .optional(),
   booking_enabled: z.boolean().optional(),
 });
 

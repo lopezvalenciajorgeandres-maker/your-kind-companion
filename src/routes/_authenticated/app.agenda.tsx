@@ -198,13 +198,26 @@ function Agenda() {
 
   const HOURS = useMemo(() => {
     const open = weekHours.filter((h) => !h.closed);
-    const min = open.length ? Math.min(...open.map((h) => toMin(h.open_time))) : 9 * 60;
-    const max = open.length ? Math.max(...open.map((h) => toMin(h.close_time))) : 18 * 60;
+    let min = open.length ? Math.min(...open.map((h) => toMin(h.open_time))) : 9 * 60;
+    let max = open.length ? Math.max(...open.map((h) => toMin(h.close_time))) : 18 * 60;
+    // La rejilla tiene que estirarse para que entre cualquier cita de la
+    // semana, aunque caiga fuera del horario de atencion. Si no, una cita a las
+    // 2 de la madrugada existe en la base de datos pero no se ve por ninguna
+    // parte, y el negocio cree que la reserva se perdio.
+    for (const a of (appts.data ?? []) as Array<{ starts_at: string; ends_at: string; status?: string }>) {
+      if (a.status === "cancelled") continue;
+      const s = new Date(a.starts_at);
+      const e = new Date(a.ends_at);
+      const endMin = e.getHours() * 60 + e.getMinutes();
+      min = Math.min(min, s.getHours() * 60 + s.getMinutes());
+      // Una cita que termina a medianoche marca el final del dia, no el principio.
+      max = Math.max(max, endMin === 0 ? 24 * 60 : endMin);
+    }
     const startHour = Math.max(0, Math.floor(min / 60));
     const endHour = Math.min(24, Math.ceil(max / 60));
     const length = Math.max(1, endHour - startHour);
     return Array.from({ length }, (_, i) => startHour + i);
-  }, [weekHours]);
+  }, [weekHours, appts.data]);
 
   const SLOTS = useMemo(
     () => Array.from({ length: HOURS.length * (60 / SLOT_MIN) }, (_, i) => HOURS[0] * 60 + i * SLOT_MIN),
@@ -965,11 +978,19 @@ function Agenda() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => statusMut.mutate({ id: a.id, status: "scheduled" })}
+                      onClick={() => {
+                        statusMut.mutate({ id: a.id, status: "scheduled" });
+                        // Aceptar la reserva no avisaba a nadie: la clienta se
+                        // quedaba esperando una confirmacion que no existia.
+                        // Ahora se abre el mensaje listo para enviar.
+                        const confirmation = phone ? buildBookingConfirmation(phone, a) : null;
+                        if (confirmation) setReminder(confirmation);
+                        else toast.info("Confirmada. Esta clienta no dejó teléfono, avísale tú.");
+                      }}
                       disabled={statusMut.isPending}
                       className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
                     >
-                      <Check className="h-3.5 w-3.5" /> Confirmar
+                      <Check className="h-3.5 w-3.5" /> Confirmar y avisar
                     </button>
                     <button
                       type="button"
@@ -2243,6 +2264,29 @@ function buildWhatsAppReminder(phone: string, a: any): WhatsAppReminder | null {
   const msg =
     `Hola ${nombre} 👋, te recordamos tu cita${servicio} el ${fecha} a las ${hora}. ` +
     `Por favor confírmanos tu asistencia. ¡Gracias!`;
+  const encoded = encodeURIComponent(msg);
+  return {
+    phone: num,
+    clientName: nombre || "Paciente",
+    message: msg,
+    webUrl: `https://web.whatsapp.com/send/?phone=${num}&text=${encoded}&app_absent=0`,
+    desktopUrl: `whatsapp://send?phone=${num}&text=${encoded}`,
+    kind: "appointment",
+  };
+}
+
+/** Mensaje de confirmacion que se envia cuando el negocio acepta una reserva online. */
+function buildBookingConfirmation(phone: string, a: any): WhatsAppReminder | null {
+  const num = normalizePhone(phone);
+  if (!num) return null;
+  const start = new Date(a.starts_at);
+  const fecha = start.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" });
+  const hora = start.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  const nombre = a.client?.full_name ?? "";
+  const servicio = a.service?.name ? ` de ${a.service.name}` : "";
+  const msg =
+    `Hola ${nombre} 💜 ¡Tu cita${servicio} quedó confirmada para el ${fecha} a las ${hora}! ` +
+    `Te esperamos. Si necesitas cambiarla, escríbenos por aquí y lo arreglamos.`;
   const encoded = encodeURIComponent(msg);
   return {
     phone: num,

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { createPublicBooking, getAvailability, getPublicBusiness } from "@/lib/booking.functions";
 import type { PublicBusinessPayload } from "@/lib/booking.functions";
 import { formatMoney } from "@/lib/plan";
+import { formatInTimezone, safeTimezone, todayIn, TIMEZONES } from "@/lib/timezone";
 import { Check, Clock, MapPin, Instagram, Phone, ArrowLeft } from "lucide-react";
 
 export const Route = createFileRoute("/booking/$slug")({
@@ -56,10 +57,17 @@ function BookingPage() {
   const availability = useServerFn(getAvailability);
   const book = useServerFn(createPublicBooking);
 
+  // Todas las horas de esta pagina son las del negocio. Una clienta de viaje, o
+  // con el movil en otra zona, tiene que ver la hora a la que debe presentarse.
+  const tz = safeTimezone(data.business.timezone);
+  const tzLabel = TIMEZONES.find((t) => t.value === tz)?.label ?? tz;
+  const today = todayIn(tz);
+  const lastDay = new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+
   const [step, setStep] = useState(0);
   const [serviceId, setServiceId] = useState<string>("");
   const [professionalId, setProfessionalId] = useState<string>("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(today);
   const [slot, setSlot] = useState<string>("");
   const [form, setForm] = useState({ full_name: "", phone: "", email: "", notes: "" });
   const [done, setDone] = useState<{ starts_at: string; service: string } | null>(null);
@@ -108,8 +116,9 @@ function BookingPage() {
           <h1 className="mt-4 font-serif text-2xl">¡Reserva enviada!</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {done.service} ·{" "}
-            {new Date(done.starts_at).toLocaleString("es-ES", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}
+            {formatInTimezone(done.starts_at, tz, { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">Hora de {tzLabel}</p>
           <p className="mt-4 text-sm">
             {data.business.name} confirmará tu cita en breve
             {data.business.phone ? ` al ${data.business.phone}` : ""}.
@@ -178,7 +187,7 @@ function BookingPage() {
             </button>
             <h2 className="mt-3 font-serif text-xl">¿Qué día te viene bien?</h2>
             <div className="mt-4 grid sm:grid-cols-2 gap-3">
-              <input type="date" className={inputClass} value={date} min={new Date().toISOString().slice(0, 10)} onChange={(e) => { setDate(e.target.value); setSlot(""); }} />
+              <input type="date" className={inputClass} value={date} min={today} max={lastDay} onChange={(e) => { setDate(e.target.value); setSlot(""); }} />
               {data.professionals.length > 0 && (
                 <select className={inputClass} value={professionalId} onChange={(e) => { setProfessionalId(e.target.value); setSlot(""); }}>
                   <option value="">Cualquier profesional</option>
@@ -199,10 +208,13 @@ function BookingPage() {
                     onClick={() => setSlot(s)}
                     className={`rounded-xl border px-2 py-2 text-sm ${slot === s ? "bg-primary text-primary-foreground border-primary" : "border-border hover:border-primary"}`}
                   >
-                    {new Date(s).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}
+                    {formatInTimezone(s, tz, { hour: "2-digit", minute: "2-digit" })}
                   </button>
                 ))}
               </div>
+              {(slots.data ?? []).length > 0 && (
+                <p className="mt-3 text-xs text-muted-foreground">Horas de {tzLabel}</p>
+              )}
             </div>
 
             <button
@@ -223,7 +235,7 @@ function BookingPage() {
             <h2 className="mt-3 font-serif text-xl">Tus datos</h2>
             <p className="text-sm text-muted-foreground">
               {service?.name} ·{" "}
-              {slot && new Date(slot).toLocaleString("es-ES", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}
+              {slot && formatInTimezone(slot, tz, { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" })}
             </p>
             <form
               className="mt-4 space-y-3"
