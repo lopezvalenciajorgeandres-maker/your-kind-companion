@@ -54,7 +54,13 @@ export type Assessment = {
 
 // Las fotos se comprimen en el navegador antes de enviarse; el tope evita
 // que una imagen sin procesar bloquee la petición.
-const photo = z.string().startsWith("data:image/").max(3_000_000).nullable().optional();
+//
+// El valor que llega puede ser de tres clases y el servidor las distingue:
+// un `data:` es una foto nueva que hay que subir al depósito; `null` es
+// "quítala"; y cualquier otra cosa —normalmente el enlace firmado que le
+// dimos al navegador hace un rato— significa "déjala como está". Por eso aquí
+// ya no se exige el prefijo `data:`: eso se comprueba al subirla.
+const photo = z.string().max(3_000_000).nullable().optional();
 const measure = z.number().min(0).max(999).nullable().optional();
 
 const saveSchema = z.object({
@@ -104,8 +110,61 @@ export const listAssessments = createServerFn({ method: "GET" })
 
     const { data: rows, error } = await query;
     if (error) throw new Error(error.message);
-    return (rows ?? []) as unknown as Assessment[];
+
+    // La columna guarda la ruta dentro del depósito privado, que no se puede
+    // abrir sin firma. Se cambia por un enlace temporal justo aquí, después de
+    // que requireBusinessId haya comprobado de quién es la ficha.
+    const { signAssessmentPhotos } = await import("./clinical-photos.server");
+    return (await Promise.all((rows ?? []).map((r) => signAssessmentPhotos(r as any)))) as unknown as Assessment[];
   });
+
+const PHOTO_SLOTS = [
+  ["photo_front", "front"],
+  ["photo_side", "side"],
+  ["photo_back", "back"],
+] as const;
+
+/**
+ * Deja las columnas de fotos listas para escribir y devuelve las rutas que
+ * quedaron huérfanas, para borrarlas del depósito después de guardar.
+ *
+ * Las tres reglas, en orden: un `data:` se sube y se guarda su ruta; un `null`
+ * quita la foto; y cualquier otro valor deja la que ya había. Esa última regla
+ * es la que hace que el navegador pueda devolvernos el enlace firmado de una
+ * foto que no tocó sin que acabe escrito en la base.
+ */
+async function resolvePhotos(args: {
+  businessId: string;
+  assessmentId: string;
+  incoming: Record<string, unknown>;
+  previous: Record<string, string | null> | null;
+}): Promise<{ columns: Record<string, string | null>; orphans: Array<string | null> }> {
+  const { storePhoto } = await import("./clinical-photos.server");
+  const columns: Record<string, string | null> = {};
+  const orphans: Array<string | null> = [];
+
+  for (const [field, slot] of PHOTO_SLOTS) {
+    const value = args.incoming[field];
+    const old = args.previous?.[field] ?? null;
+
+    if (value === null) {
+      columns[field] = null;
+      orphans.push(old);
+    } else if (typeof value === "string" && value.startsWith("data:")) {
+      columns[field] = await storePhoto({
+        businessId: args.businessId,
+        assessmentId: args.assessmentId,
+        slot,
+        dataUrl: value,
+      });
+      orphans.push(old);
+    } else {
+      columns[field] = old;
+    }
+  }
+
+  return { columns, orphans };
+}
 
 /** Crea o actualiza la ficha. Hay una sola inicial y una sola final por tratamiento. */
 export const saveAssessment = createServerFn({ method: "POST" })
@@ -115,18 +174,13 @@ export const saveAssessment = createServerFn({ method: "POST" })
     const businessId = await requireBusinessId(context.supabase, context.userId);
     const { id, ...values } = data;
 
-    if (id) {
-      const { error } = await context.supabase
-        .from("assessments")
-        .update(values)
-        .eq("id", id)
-        .eq("business_id", businessId);
-      if (error) throw new Error(error.message);
-      return { id, created: false };
-    }
-
-    // Si ya existe la ficha de esa etapa para el tratamiento, se actualiza en vez de duplicar.
-    if (values.treatment_id) {
+    // Primero se decide sobre qué fila se escribe, porque la ruta de cada foto
+    // dentro del depósito lleva el id de la ficha. Para una ficha nueva el id
+    // se genera aquí en vez de dejárselo a la base.
+    let targetId = id ?? null;
+    if (!targetId && values.treatment_id) {
+      // Hay una sola inicial y una sola final por tratamiento: si ya existe la
+      // de esa etapa se actualiza en vez de duplicarla.
       const { data: existing } = await context.supabase
         .from("assessments")
         .select("id")
@@ -134,24 +188,52 @@ export const saveAssessment = createServerFn({ method: "POST" })
         .eq("treatment_id", values.treatment_id)
         .eq("stage", values.stage)
         .maybeSingle();
-      if (existing) {
-        const { error } = await context.supabase
-          .from("assessments")
-          .update(values)
-          .eq("id", existing.id)
-          .eq("business_id", businessId);
-        if (error) throw new Error(error.message);
-        return { id: existing.id, created: false };
-      }
+      if (existing) targetId = existing.id;
     }
 
-    const { data: row, error } = await context.supabase
-      .from("assessments")
-      .insert({ ...values, business_id: businessId, created_by: context.userId })
-      .select("id")
-      .single();
-    if (error) throw new Error(error.message);
-    return { id: row.id, created: true };
+    let previous: Record<string, string | null> | null = null;
+    if (targetId) {
+      const { data: row } = await context.supabase
+        .from("assessments")
+        .select("photo_front, photo_side, photo_back")
+        .eq("id", targetId)
+        .eq("business_id", businessId)
+        .maybeSingle();
+      previous = (row as Record<string, string | null> | null) ?? null;
+      // Un id que no es de este negocio no existe para nosotros.
+      if (!previous && id) throw new Error("Esa ficha de valoración no existe.");
+    }
+
+    const isNew = !targetId;
+    const assessmentId = targetId ?? crypto.randomUUID();
+    const { columns, orphans } = await resolvePhotos({
+      businessId,
+      assessmentId,
+      incoming: values as Record<string, unknown>,
+      previous,
+    });
+    const payload = { ...values, ...columns };
+
+    if (isNew) {
+      const { error } = await context.supabase
+        .from("assessments")
+        .insert({ ...payload, id: assessmentId, business_id: businessId, created_by: context.userId });
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await context.supabase
+        .from("assessments")
+        .update(payload)
+        .eq("id", assessmentId)
+        .eq("business_id", businessId);
+      if (error) throw new Error(error.message);
+    }
+
+    // Se borran al final: si algo falla antes, la foto vieja sigue ahí y la
+    // ficha nunca se queda apuntando a un archivo que ya no existe.
+    const { removePhotos } = await import("./clinical-photos.server");
+    await removePhotos(orphans);
+
+    return { id: assessmentId, created: isNew };
   });
 
 /** Guarda el informe de cierre (versión cliente y versión esteticista). */
@@ -203,8 +285,11 @@ export const listClientAssessments = createServerFn({ method: "GET" })
       .order("recorded_at", { ascending: false });
     if (error) throw new Error(error.message);
 
+    const { signAssessmentPhotos } = await import("./clinical-photos.server");
+    const signed = await Promise.all((rows ?? []).map((r) => signAssessmentPhotos(r as any)));
+
     const groups = new Map<string, ClientAssessmentGroup>();
-    for (const row of (rows ?? []) as any[]) {
+    for (const row of signed as any[]) {
       const key = row.treatment_id ?? `suelta-${row.id}`;
       if (!groups.has(key)) {
         groups.set(key, {
@@ -227,11 +312,27 @@ export const deleteAssessment = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => z.object({ id: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+
+    // Las fotos viven fuera de la base, asi que borrar la fila no se las lleva:
+    // habria que ir a buscarlas a mano y nadie lo haria. Se leen antes de
+    // borrar y se quitan del deposito despues.
+    const { data: row } = await context.supabase
+      .from("assessments")
+      .select("photo_front, photo_side, photo_back")
+      .eq("id", data.id)
+      .eq("business_id", businessId)
+      .maybeSingle();
+
     const { error } = await context.supabase
       .from("assessments")
       .delete()
       .eq("id", data.id)
       .eq("business_id", businessId);
     if (error) throw new Error(error.message);
+
+    if (row) {
+      const { removePhotos } = await import("./clinical-photos.server");
+      await removePhotos([row.photo_front, row.photo_side, row.photo_back]);
+    }
     return { ok: true };
   });

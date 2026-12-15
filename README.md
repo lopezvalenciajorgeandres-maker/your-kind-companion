@@ -111,6 +111,33 @@ Página pública, sin contraseña: la puede llamar cualquiera en internet. Por e
   nombre.** Antes bastaba acertar el teléfono para colar una cita en la historia
   clínica de otra paciente.
 
+## Fotos clínicas
+
+Viven en el depósito **`clinical`** de Supabase Storage, que es **privado**, no
+en la base de datos. `assessments.photo_front` / `_side` / `_back` guardan la
+**ruta** dentro del depósito, no la imagen.
+
+- `storage.objects` tiene RLS activa y **ninguna política**, así que ni `anon`
+  ni un usuario con sesión pueden leer el depósito. El único camino es el
+  `service_role` desde un servidor, en `src/lib/clinical-photos.server.ts`.
+- Para enseñar una foto se firma un enlace que dura **1 hora**, y solo después
+  de que `requireBusinessId` haya comprobado de quién es la ficha.
+- Al guardar, el servidor distingue tres cosas: un `data:` es una foto nueva que
+  sube al depósito; `null` es "quítala"; **cualquier otro valor deja la que ya
+  había**. Esa última regla es la que permite que el navegador nos devuelva el
+  enlace firmado de una foto que no tocó sin que acabe escrito en la base.
+  Si cambias esto, no vuelvas a exigir el prefijo `data:` en el esquema de zod.
+- Borrar una ficha borra también sus fotos. La fila y el archivo viven en sitios
+  distintos, así que nada los limpia solo.
+- Las fichas anteriores a diciembre de 2026 tenían la foto incrustada como
+  `data:`. `signPhoto` las devuelve tal cual, y
+  `node scripts/migrar-fotos-clinicas.mjs --aplicar` las mueve al depósito
+  (sin `--aplicar` solo enseña qué haría).
+
+> Las firmas de consentimiento (`appointments.signature_data_url`) **siguen**
+> dentro de Postgres. Son pequeñas y forman parte del registro legal del
+> consentimiento; moverlas es un cambio aparte.
+
 ## Cabeceras de seguridad
 
 Van en `vercel.json` y solo se aplican en Vercel (en `npm run dev` no están).
