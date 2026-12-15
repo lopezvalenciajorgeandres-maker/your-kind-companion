@@ -41,10 +41,11 @@ const LIMIT_BY_TABLE = {
   professionals: "max_professionals",
 } as const;
 
-const NOUN_BY_TABLE: Record<CountableTable, string> = {
-  clients: "clientes",
-  services: "servicios",
-  professionals: "profesionales",
+/** [singular, plural], para que el mensaje no diga "hasta 1 profesionales". */
+const NOUN_BY_TABLE: Record<CountableTable, [string, string]> = {
+  clients: ["cliente", "clientes"],
+  services: ["servicio", "servicios"],
+  professionals: ["profesional", "profesionales"],
 };
 
 /**
@@ -117,11 +118,12 @@ export async function requireRoomFor(
 
   const current = count ?? 0;
   if (current + adding > max) {
-    const noun = NOUN_BY_TABLE[table];
+    const [one, many] = NOUN_BY_TABLE[table];
+    const tope = `${max} ${max === 1 ? one : many}`;
     throw new PlanError(
       adding > 1
-        ? `Tu plan ${limits.plan.toUpperCase()} llega hasta ${max} ${noun} y ya tienes ${current}. Ese archivo trae ${adding}. Mejora a PRO para subirlos todos.`
-        : `Tu plan ${limits.plan.toUpperCase()} llega hasta ${max} ${noun} y ya los tienes todos. Mejora a PRO para seguir agregando.`,
+        ? `Tu plan ${limits.plan.toUpperCase()} llega hasta ${tope} y ya tienes ${current}. Estás intentando agregar ${adding} de una vez. Mejora a PRO para subirlos todos.`
+        : `Tu plan ${limits.plan.toUpperCase()} llega hasta ${tope} y ya los tienes todos. Mejora a PRO para seguir agregando.`,
     );
   }
 }
