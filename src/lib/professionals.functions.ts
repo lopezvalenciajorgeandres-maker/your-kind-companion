@@ -31,6 +31,8 @@ export const createProfessional = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => schema.parse(i))
   .handler(async ({ data, context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+    const { requireRoomFor } = await import("./plan.server");
+    await requireRoomFor(businessId, "professionals");
     const { data: row, error } = await context.supabase
       .from("professionals")
       .insert({ ...data, business_id: businessId })

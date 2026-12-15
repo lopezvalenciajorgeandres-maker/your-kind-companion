@@ -110,6 +110,9 @@ export const createTreatment = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => createSchema.parse(i))
   .handler(async ({ data, context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+    // Los tratamientos por sesiones son los "paquetes y bonos" del plan PRO.
+    const { requireFeature } = await import("./plan.server");
+    await requireFeature(businessId, "paquetes");
     const { data: row, error } = await context.supabase
       .from("treatments")
       .insert({ ...data, business_id: businessId, created_by: context.userId })

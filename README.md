@@ -150,6 +150,50 @@ Dos cosas que parecen olvidos y son decisiones:
 - El `Permissions-Policy` **no** bloquea `camera`: las fotos clínicas usan
   `<input capture="environment">`.
 
+## Planes (free / pro)
+
+El plan decide qué puede hacer cada negocio, así que es lo primero que alguien
+intenta falsear. Hay dos cerrojos, y los dos hacen falta:
+
+**1. La columna `businesses.plan` no la puede escribir el cliente.** La política
+de RLS `admins update business` deja al dueño editar su propia fila; hasta
+diciembre de 2026 eso incluía *cualquier* columna, así que con la clave
+publicable (que va en el código del navegador) y su propia sesión, un cliente
+escribía `update businesses set plan='pro'` desde la consola y se regalaba el
+plan de pago. La migración `20261215120949_lock_business_plan_column.sql` recorta
+el permiso de UPDATE a una lista de columnas concreta. **`plan`,
+`subscription_status`, `slug` e `id` solo se escriben con la llave de servicio.**
+Si añades una columna a `businesses` que el dueño deba poder editar, acuérdate
+de añadirla también a ese `grant update (...)`: si no, la interfaz fallará con
+`permission denied for table businesses` al guardar Ajustes.
+
+**2. El plan se comprueba en el servidor, no en la pantalla.** `hasFeature` y
+`limitReached` (en `plan.ts`) solo deciden qué se pinta, y eso corre en el
+navegador del cliente: cualquiera puede importar una función del servidor desde
+la consola y llamarla sin pasar por la interfaz (es justo la técnica con la que
+se probaron las reservas hostiles). La puerta real es `plan.server.ts`:
+
+- `requireFeature(businessId, clave)` — corta si el plan no incluye esa función.
+- `requireRoomFor(businessId, tabla, cuantas)` — corta si el negocio ya llegó al
+  tope de filas de su plan. El tercer parámetro importa: sin él, una importación
+  de 5.000 clientes se saltaba el tope de 200 del plan gratis de un solo golpe.
+
+**Regla: toda función del servidor que entregue algo exclusivo de PRO, o que cree
+filas con tope por plan, empieza por uno de esos dos.** Hoy las llevan
+`getReactivationList`, `profitReport`, `createTreatment`, `createClient`,
+`createService`, `createProfessional` e `importData`. Si añades una función PRO
+y te olvidas de la puerta, la función es gratis para quien sepa pedirla.
+
+`plan.server.ts` termina en `.server.ts`, así que no llega al navegador; desde un
+`*.functions.ts` se carga con `await import("./plan.server")` **dentro** del
+handler, nunca arriba del archivo.
+
+Lo que todavía **no** existe: no hay pasarela de pago. La tabla `subscriptions`
+tiene las columnas (`provider`, `provider_customer_id`,
+`provider_subscription_id`) pero están vacías, y `plan_limits.price_cents` vale
+`2900`, que es un número sin moneda decidida. Pasar un negocio a PRO hoy es un
+`update` a mano con la llave de servicio.
+
 ## Base de datos
 
 El esquema vive en `supabase/migrations/`. Ya está aplicado en el proyecto `tjiybeymcukkauoyfosd`.

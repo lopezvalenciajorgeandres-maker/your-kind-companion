@@ -51,7 +51,6 @@ function Payments() {
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => getClients() });
   const services = useQuery({ queryKey: ["services"], queryFn: () => getServices() });
   const receivables = useQuery({ queryKey: ["receivables"], queryFn: () => getReceivables() });
-  const isPro = true;
   const treatments = useQuery({ queryKey: ["treatments"], queryFn: () => getTreatments() });
 
   const closeMut = useMutation({
@@ -161,7 +160,7 @@ function Payments() {
         </Panel>
       )}
 
-      {isPro && (
+      {tenant.can("paquetes") && (
         <Panel className="mt-6">
           <div className="p-4 border-b border-border flex items-center gap-2">
             <h2 className="font-medium">Tratamientos por sesiones</h2>

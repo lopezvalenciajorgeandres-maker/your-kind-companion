@@ -24,6 +24,11 @@ export const importData = createServerFn({ method: "POST" })
 
     if (!mapped.length) throw new Error("No se encontraron filas válidas en el archivo");
 
+    // Una importacion mete hasta 5.000 filas de un golpe. Sin esta comprobacion,
+    // el tope de clientes del plan gratis se saltaba subiendo un archivo.
+    const { requireRoomFor } = await import("./plan.server");
+    await requireRoomFor(businessId, data.entity, mapped.length);
+
     let inserted = 0;
     for (let i = 0; i < mapped.length; i += 200) {
       const chunk = mapped.slice(i, i + 200);

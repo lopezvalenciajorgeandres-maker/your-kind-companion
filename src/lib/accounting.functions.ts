@@ -180,6 +180,8 @@ export const profitReport = createServerFn({ method: "GET" })
   .inputValidator((i: unknown) => rangeSchema.parse(i))
   .handler(async ({ data, context }): Promise<ProfitReport> => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+    const { requireFeature } = await import("./plan.server");
+    await requireFeature(businessId, "rentabilidad");
     const start = new Date(`${data.from}T00:00:00`).toISOString();
     const end = new Date(`${data.to}T23:59:59`).toISOString();
 

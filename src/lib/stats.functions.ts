@@ -103,6 +103,11 @@ export const getReactivationList = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const businessId = await findBusinessId(context.supabase, context.userId);
     if (!businessId) return [];
+    // Reactivacion es del plan PRO. La pantalla ya no la pide si el plan no la
+    // tiene, pero la pantalla corre en el navegador del cliente: la puerta real
+    // esta aqui.
+    const { requireFeature } = await import("./plan.server");
+    await requireFeature(businessId, "reactivacion");
     const [{ data: clients }, { data: appointments }, { data: payments }] = await Promise.all([
       context.supabase.from("clients").select("id, full_name, phone, whatsapp").eq("business_id", businessId),
       context.supabase

@@ -136,6 +136,8 @@ export const createClient = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => clientSchema.parse(i))
   .handler(async ({ data, context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+    const { requireRoomFor } = await import("./plan.server");
+    await requireRoomFor(businessId, "clients");
     const { data: row, error } = await context.supabase
       .from("clients")
       .insert({ ...data, business_id: businessId, owner_id: context.userId })
