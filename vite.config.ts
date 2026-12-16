@@ -14,17 +14,21 @@ for (const [key, value] of Object.entries(loadEnv(mode, process.cwd(), ""))) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
 
+// A dónde se compila. Por defecto **vercel**, que es donde está el sitio vivo:
+// así ni un build de Vercel ni uno de Lovable pueden producir por error un
+// bundle de Cloudflare y dejar el sitio tirado. Sin esta línea nitro compilaría
+// para Cloudflare, que era el destino heredado de Lovable.
+//
+// Para Cloudflare: `npm run build:cloudflare` (pone DEPLOY_TARGET y compila).
+const preset = process.env.DEPLOY_TARGET === "cloudflare" ? "cloudflare_module" : "vercel";
+
 export default defineConfig({
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
     server: { entry: "server" },
   },
-  nitro: {
-    // El despliegue es en Vercel. Sin esto, nitro construiría para Cloudflare,
-    // que era el destino por defecto heredado de Lovable.
-    preset: "vercel",
-  },
+  nitro: { preset },
   vite: {
     server: {
       // Permite abrir el dev server a través de un túnel público (npm run share).

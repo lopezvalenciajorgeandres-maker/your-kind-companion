@@ -1,0 +1,20 @@
+# Cabeceras de seguridad para Cloudflare Workers.
+#
+# Son las mismas siete que vercel.json aplica en Vercel. NO se heredan solas al
+# cambiar de hosting: si tocas una, tócala en los dos sitios o quedarán
+# desparejadas sin que nada avise.
+#
+# Nitro añade a este archivo su propia regla de caché para /assets/* al
+# compilar, así que lo de aquí se suma, no se pisa.
+#
+# Dos ausencias deliberadas en el Content-Security-Policy, iguales que en Vercel:
+# no lleva `script-src` ni `style-src` porque TanStack Start hidrata con scripts
+# y estilos en línea, y una CSP estricta dejaría la app en blanco.
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'
+  Cross-Origin-Opener-Policy: same-origin

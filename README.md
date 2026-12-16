@@ -47,8 +47,11 @@ En la misma red Wi-Fi también puedes usar `http://<IP-de-tu-PC>:8080` sin túne
 (el subdominio lleva sufijo porque `your-kind-companion.vercel.app` ya estaba tomado).
 Cada `git push` a `main` la vuelve a desplegar sola.
 
-El proyecto ya está configurado para Vercel (`nitro: { preset: "vercel" }` y `vercel.json`).
-El build genera `.vercel/output`, que Vercel detecta automáticamente.
+`npm run build` compila para Vercel y genera `.vercel/output`, que Vercel detecta
+automáticamente. El destino sale de `DEPLOY_TARGET` en `vite.config.ts`, y **Vercel
+es el valor por defecto a propósito**: así ni un build de Vercel ni uno de Lovable
+pueden producir un bundle de Cloudflare y dejar el sitio tirado (ver la sección
+siguiente). Las cabeceras de seguridad en Vercel salen de `vercel.json`.
 
 Vercel **bloquea el despliegue** si alguna dependencia tiene un aviso de seguridad crítico.
 Si un deploy falla en 1 segundo con un mensaje tipo `X contains a known …`, hay que actualizar
@@ -78,6 +81,60 @@ Cada `git push` a `main` vuelve a desplegar solo.
 
 > El proyecto de Supabase en plan gratuito se **pausa** tras unas semanas sin uso y la
 > app deja de funcionar hasta reactivarlo desde el panel de Supabase.
+
+## Mudanza a Cloudflare Workers
+
+**Estado: el código está listo, el despliegue no se ha hecho.** Vercel sigue
+siendo el sitio vivo y nada de esto lo toca.
+
+Por qué: el plan Hobby de Vercel **prohíbe el uso comercial**, así que cobrar el
+plan PRO obliga a los 20 USD/mes de Vercel Pro. Cloudflare Workers de pago son
+**5 USD/mes por cuenta** (no por usuario), con 10 M de peticiones y 30 M de ms de
+CPU incluidos, los archivos estáticos gratis y sin cargo por salida de datos.
+
+La app ya estaba preparada sin saberlo: el envoltorio de Lovable trae Cloudflare
+como destino por defecto. No hace falta tocar código — `node:crypto` funciona con
+`nodejs_compat`, y los `process.env` se leen dentro de las funciones, nunca arriba
+del archivo, que es justo lo que Workers necesita.
+
+```powershell
+npm run build:cloudflare
+```
+
+Genera `.output/` con el `wrangler.json` ya hecho: `nodejs_compat`, el enlace
+`ASSETS` y `compatibility_date` posterior a abril de 2025 (de ahí en adelante
+Cloudflare rellena `process.env` con las variables y los secretos).
+
+### Pasos que faltan, en orden
+
+1. **Crear la cuenta** en [dash.cloudflare.com](https://dash.cloudflare.com).
+2. `npx wrangler login` — abre el navegador para autorizar.
+3. `npx wrangler deploy` desde `.output/server` (el primer despliegue crea el
+   worker; hasta que exista no se le pueden poner secretos).
+4. `node scripts/subir-secretos-cloudflare.mjs --aplicar` — sube las tres
+   variables leyéndolas de `.env` / `.env.local`, sin imprimir ningún valor.
+   Después hay que **volver a desplegar** para que el worker las vea.
+5. **Poner un límite de gasto** en el panel, antes de abrir al público.
+6. En Supabase → **Authentication → URL Configuration**, añadir la URL nueva
+   igual que se hizo con la de Vercel, o el login con Google fallará al volver.
+7. Dejar Vercel encendido unos días en paralelo. Se apaga cuando el dominio
+   apunte a Cloudflare y esté comprobado.
+
+### Cosas que conviene saber
+
+- **Las cabeceras de seguridad NO se heredan.** En Vercel salen de `vercel.json`;
+  en Cloudflare, de `public/_headers`, que lleva las mismas siete. Si tocas una,
+  tócala en los dos sitios: nada avisa de que quedaron desparejadas.
+- Nitro **añade** su regla de caché de `/assets/*` a ese archivo en vez de
+  pisarlo, así que las dos cosas conviven (comprobado en el build).
+- `public/_headers` también acaba dentro de `.vercel/output/static`, donde Vercel
+  lo ignora y lo sirve como archivo suelto. No tiene secretos —son las mismas
+  cabeceras que cualquiera ve en una respuesta— así que se deja.
+- **El plan gratuito de Workers da 10 ms de CPU por petición**, y renderizar una
+  página de React en el servidor puede pasarse. Cuenta con pagar los 5 USD en vez
+  de confiar en el gratuito.
+- El dominio conviene comprarlo en Cloudflare: lo venden al coste y de paso
+  arregla el `X-Robots-Tag: noindex` que Vercel pone en todos los `*.vercel.app`.
 
 ## Autenticación
 
@@ -255,10 +312,20 @@ Para cambios nuevos, crea una migración y aplícala con el MCP de Supabase desd
 
 ## Scripts
 
-| Comando           | Qué hace                                       |
-| ----------------- | ---------------------------------------------- |
-| `npm run dev`     | Servidor de desarrollo en `localhost:8080`     |
-| `npm run share`   | Dev server + enlace público para validar       |
-| `npm run build`   | Build de producción (Nitro, target Vercel)     |
-| `npm run preview` | Sirve el build de producción                   |
-| `npm run lint`    | ESLint                                         |
+| Comando                   | Qué hace                                        |
+| ------------------------- | ----------------------------------------------- |
+| `npm run dev`             | Servidor de desarrollo en `localhost:8080`      |
+| `npm run share`           | Dev server + enlace público para validar        |
+| `npm run build`           | Build de producción (Nitro, destino Vercel)     |
+| `npm run build:cloudflare`| Igual pero para Cloudflare Workers              |
+| `npm run preview`         | Sirve el build de producción                    |
+| `npm run lint`            | ESLint                                          |
+
+Y estos, con `node`. Todos aceptan ejecutarse en seco: sin `--aplicar` solo
+enseñan qué harían.
+
+| Script                                     | Qué hace                                                        |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| `scripts/migrar-fotos-clinicas.mjs`        | Mueve al depósito las fotos que quedaron dentro de la base       |
+| `scripts/migrar-firmas.mjs`                | Lo mismo con las firmas de consentimiento                        |
+| `scripts/subir-secretos-cloudflare.mjs`    | Sube las variables del servidor a Cloudflare sin enseñar valores |
