@@ -134,9 +134,36 @@ en la base de datos. `assessments.photo_front` / `_side` / `_back` guardan la
   `node scripts/migrar-fotos-clinicas.mjs --aplicar` las mueve al depósito
   (sin `--aplicar` solo enseña qué haría).
 
-> Las firmas de consentimiento (`appointments.signature_data_url`) **siguen**
-> dentro de Postgres. Son pequeñas y forman parte del registro legal del
-> consentimiento; moverlas es un cambio aparte.
+## Firmas de consentimiento
+
+Mismo esquema que las fotos, en el depósito **`signatures`** (privado, solo PNG,
+1 MB de tope). `appointments.signature_data_url` guarda la **ruta**, no la
+imagen, pese a lo que diga el nombre de la columna.
+
+Medido en la base real antes de moverlas: entre 10 y 20 kB por firma, contra los
+182 bytes que ocupa el resto de la cita. Una fila firmada pesaba unas **cien
+veces** más que una sin firmar, y eso viajaba en cada `select *` de la agenda.
+Después de moverlas, la fila media de `appointments` pasó de 8.034 a 250 bytes.
+
+- La imagen de la firma **no se enseña en ninguna pantalla**. La historia clínica
+  solo imprime «Firmado por X el día Y» con `signed_at` y `signed_by_name`. Por
+  eso aquí no hay un `signPhoto` equivalente: nadie pide la imagen para verla.
+- En `completeAppointmentSession` el orden importa y es a propósito: primero se
+  lee la cita (para saber que es de este negocio y qué firma tenía), luego se
+  sube la nueva, luego se actualiza la fila, y **solo al final** se borra la
+  anterior. Si el update falla, la firma vieja sigue siendo la buena y sigue ahí.
+- **El respaldo lleva la imagen dentro, no la ruta.** El archivo que descarga la
+  clínica es su copia legal de los consentimientos, así que `exportFullBackup`
+  baja cada firma del depósito y la vuelve a incrustar, troceada en columnas
+  `firma_datos_N` de 30.000 caracteres (el tope de una celda de Excel). Si
+  cambias esto, el respaldo deja de servir como prueba del consentimiento.
+- Al importar un respaldo las firmas entran a la columna como `data:`, así que
+  `importFullBackup` llama a `migrateInlineSignatures` justo después de fusionar
+  las citas para sacarlas al depósito.
+- Las citas firmadas antes de diciembre de 2026 tenían la firma incrustada.
+  Todo lo de `signatures.server.ts` acepta las dos formas, y
+  `node scripts/migrar-firmas.mjs --aplicar` las mueve (sin `--aplicar` solo
+  enseña qué haría).
 
 ## Cabeceras de seguridad
 

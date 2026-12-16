@@ -169,6 +169,22 @@ export const completeAppointmentSession = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
+
+    // La firma ya no vive en esta columna sino en el deposito privado, asi que
+    // antes de tocar nada hay que saber dos cosas: que la cita es de este
+    // negocio (si no, subiriamos un archivo a una carpeta que no toca) y que
+    // firma tenia antes (para no dejarla suelta en el deposito).
+    const { data: current, error: readError } = await context.supabase
+      .from("appointments")
+      .select("id, signature_data_url")
+      .eq("id", data.id)
+      .eq("business_id", businessId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!current) throw new Error("La cita no existe o no es de este negocio.");
+
+    const { storeSignature, removeSignatures } = await import("./signatures.server");
+
     const patch: {
       status: string;
       signature_data_url?: string | null;
@@ -177,11 +193,18 @@ export const completeAppointmentSession = createServerFn({ method: "POST" })
       data_consent?: boolean | null;
       data_consent_at?: string | null;
     } = { status: data.completed ? "completed" : "scheduled" };
+    /** La firma que deja de estar referenciada y hay que borrar del deposito. */
+    let orphan: string | null = null;
     if (data.completed) {
       if (data.signature_data_url) {
-        patch.signature_data_url = data.signature_data_url;
+        patch.signature_data_url = await storeSignature({
+          businessId,
+          appointmentId: data.id,
+          dataUrl: data.signature_data_url,
+        });
         patch.signed_at = new Date().toISOString();
         patch.signed_by_name = data.signed_by_name ?? null;
+        orphan = current.signature_data_url;
       }
       if (data.data_consent !== undefined) {
         patch.data_consent = data.data_consent;
@@ -193,6 +216,7 @@ export const completeAppointmentSession = createServerFn({ method: "POST" })
       patch.signed_by_name = null;
       patch.data_consent = null;
       patch.data_consent_at = null;
+      orphan = current.signature_data_url;
     }
     const { error } = await context.supabase
       .from("appointments")
@@ -200,5 +224,9 @@ export const completeAppointmentSession = createServerFn({ method: "POST" })
       .eq("id", data.id)
       .eq("business_id", businessId);
     if (error) throw new Error(error.message);
+
+    // El borrado va *despues* del update a proposito: si el update falla, la
+    // fila sigue apuntando a la firma anterior y esa tiene que seguir estando.
+    if (orphan) await removeSignatures([orphan]);
     return { ok: true };
   });
