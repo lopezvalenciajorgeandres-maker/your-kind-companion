@@ -8,6 +8,7 @@ export const SHEETS = {
   packages: "Paquetes",
   treatments: "Tratamientos",
   appointments: "Citas",
+  assessments: "Valoraciones",
   packageSessions: "Sesiones Paquete",
   payments: "Pagos",
   expenses: "Gastos",

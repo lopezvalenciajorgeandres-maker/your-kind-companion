@@ -34,6 +34,41 @@ const iso = (v: string) => {
 };
 const nameKey = (a: string, b?: string | null) => norm([a, b ?? ""].join(" "));
 const result = (): Count => ({ added: 0, updated: 0, skipped: 0 });
+/**
+ * Una medida corporal para la hoja: numero de verdad, no texto, para que Excel
+ * deje graficarla. Postgres devuelve los `numeric` como cadena ("69.00"), y una
+ * medida ausente tiene que quedar en blanco y no en cero: cero es un dato.
+ */
+const medida = (value: unknown): number | "" => {
+  if (value === null || value === undefined || value === "") return "";
+  const n = Number(value);
+  return Number.isFinite(n) ? n : "";
+};
+/**
+ * Una medida que llega de la hoja. Devuelve null cuando la celda viene vacia,
+ * no cero: en una valoracion corporal un cero es un dato y "sin medir" no.
+ * Por eso no se puede usar `num`, que convierte el vacio en 0.
+ */
+const medidaIn = (r: Row, keys: string[]): number | null => {
+  const raw = pick(r, keys);
+  if (!raw) return null;
+  const n = num(raw);
+  return Number.isFinite(n) ? n : null;
+};
+/**
+ * `details` viaja como JSON dentro de una celda. Si llega roto se guarda vacio
+ * en vez de tumbar la importacion entera: el resto de la valoracion (medidas,
+ * informes, notas) vale mas que ese campo.
+ */
+const detalles = (raw: string): Record<string, unknown> => {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
 const signatureColumns = (value?: string | null) => Object.fromEntries(
   Array.from({ length: Math.ceil((value?.length ?? 0) / 30000) }, (_, index) => [
     `firma_datos_${index + 1}`,
@@ -66,7 +101,7 @@ export const exportFullBackup = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const businessId = await requireBusinessId(context.supabase, context.userId);
     const sb = context.supabase as any;
-    const names = ["businesses", "clients", "services", "professionals", "professional_services", "packages", "treatments", "appointments", "package_sessions", "payments", "expenses", "client_notes", "business_hours", "blocked_dates", "notifications"] as const;
+    const names = ["businesses", "clients", "services", "professionals", "professional_services", "packages", "treatments", "appointments", "assessments", "package_sessions", "payments", "expenses", "client_notes", "business_hours", "blocked_dates", "notifications"] as const;
     const responses = await Promise.all(names.map((table) => sb.from(table).select("*").eq(table === "businesses" ? "id" : "business_id", businessId)));
     for (const response of responses) if (response.error) throw new Error(response.error.message);
     const data = Object.fromEntries(names.map((name, i) => [name, responses[i]?.data ?? []])) as Record<string, any[]>;
@@ -103,7 +138,7 @@ export const exportFullBackup = createServerFn({ method: "POST" })
     const { inlineSignatures } = await import("./signatures.server");
     const signatureOf = await inlineSignatures(appointments);
     const sheets: BackupSheets = {
-      [SHEETS.control]: [{ version_respaldo: 3, generado_iso: new Date().toISOString(), negocio_id: businessId, descripcion: "Respaldo integral ELEVA" }, ...names.filter((n) => n !== "businesses").map((n) => ({ seccion: n, registros: data[n]?.length ?? 0 }))],
+      [SHEETS.control]: [{ version_respaldo: 4, generado_iso: new Date().toISOString(), negocio_id: businessId, descripcion: "Respaldo integral ELEVA", firmas: "las firmas de consentimiento van dentro de este archivo, en las columnas firma_datos_N de la hoja Citas", fotos: "las fotos clinicas NO van dentro de este archivo: pesan demasiado para una hoja de calculo. La hoja Valoraciones guarda su ruta en el deposito, y las medidas, informes y notas si van completas" }, ...names.filter((n) => n !== "businesses").map((n) => ({ seccion: n, registros: data[n]?.length ?? 0 }))],
       [SHEETS.business]: business ? [{ id: business.id, nombre: business.name, tipo: business.business_type, descripcion: business.description ?? "", ciudad: business.city ?? "", pais: business.country ?? "", direccion: business.address ?? "", telefono: business.phone ?? "", whatsapp: business.whatsapp ?? "", instagram: business.instagram ?? "", sitio_web: business.website ?? "", logo_url: business.logo_url ?? "", zona_horaria: business.timezone, moneda: business.currency, reservas_activas: business.booking_enabled ? "si" : "no" }] : [],
       [SHEETS.clients]: clients.map((c) => ({ id: c.id, nombre: c.full_name, apellido: c.last_name ?? "", telefono: c.phone ?? "", whatsapp: c.whatsapp ?? "", email: c.email ?? "", nacimiento: c.birthdate ?? "", genero: c.gender ?? "", direccion: c.address ?? "", municipio: c.city ?? "", departamento: c.state ?? "", origen: c.source ?? "", notas: c.notes ?? "", servicio_id: c.service_id ?? "", precio_servicio_centavos: c.service_price_cents ?? "", creado_iso: c.created_at })),
       [SHEETS.services]: services.map((s) => ({ id: s.id, nombre: s.name, categoria: s.category ?? "", descripcion: s.description ?? "", duracion_min: s.duration_min, precio_centavos: s.price_cents, precio: s.price_cents / 100, color: s.color, activo: s.active ? "si" : "no", profesional_id: s.professional_id ?? "", creado_iso: s.created_at })),
@@ -112,6 +147,7 @@ export const exportFullBackup = createServerFn({ method: "POST" })
       [SHEETS.packages]: data.packages.map((r) => ({ id: r.id, nombre: r.name, servicio_id: r.service_id ?? "", servicio: serviceName.get(r.service_id) ?? "", sesiones: r.sessions_total, precio_centavos: r.price_cents, precio: r.price_cents / 100, activo: r.active ? "si" : "no", creado_iso: r.created_at })),
       [SHEETS.treatments]: treatments.map((t) => ({ id: t.id, cliente_id: t.client_id, cliente: clientName.get(t.client_id) ?? "", nombre: t.name ?? "", servicio_id: t.service_id ?? "", servicio: serviceName.get(t.service_id) ?? "", total_centavos: t.total_cents, total: t.total_cents / 100, sesiones: t.sessions_total, estado: t.status, notas: t.notes ?? "", creado_iso: t.created_at, cerrado_iso: t.closed_at ?? "" })),
       [SHEETS.appointments]: appointments.map((a) => ({ id: a.id, inicio_iso: a.starts_at, fin_iso: a.ends_at, cliente_id: a.client_id, cliente: clientName.get(a.client_id) ?? "", servicio_id: a.service_id ?? "", servicio: serviceName.get(a.service_id) ?? "", profesional_id: a.professional_id ?? "", profesional: professionalName.get(a.professional_id) ?? "", tratamiento_id: a.treatment_id ?? "", estado: a.status, origen: a.origin, valor_centavos: a.price_cents ?? "", valor: (a.price_cents ?? 0) / 100, notas: a.notes ?? "", ...signatureColumns(signatureOf.get(a.id) ?? null), firmado_iso: a.signed_at ?? "", firmado_por: a.signed_by_name ?? "", creado_iso: a.created_at })),
+      [SHEETS.assessments]: data.assessments.map((v) => ({ id: v.id, cliente_id: v.client_id, cliente: clientName.get(v.client_id) ?? "", tratamiento_id: v.treatment_id ?? "", cita_id: v.appointment_id ?? "", etapa: v.stage, categoria: v.category, registrado_iso: v.recorded_at, edad: medida(v.age_years), sexo: v.sex ?? "", peso_kg: medida(v.weight_kg), estatura_cm: medida(v.height_cm), grasa_pct: medida(v.body_fat_pct), musculo_pct: medida(v.muscle_mass_pct), presion_arterial: v.blood_pressure ?? "", cuello_cm: medida(v.neck_cm), busto_cm: medida(v.bust_cm), pecho_cm: medida(v.chest_cm), cintura_cm: medida(v.waist_cm), abdomen_alto_cm: medida(v.upper_abdomen_cm), abdomen_bajo_cm: medida(v.lower_abdomen_cm), cadera_cm: medida(v.hip_cm), gluteo_cm: medida(v.gluteus_cm), muslo_izq_cm: medida(v.thigh_left_cm), muslo_der_cm: medida(v.thigh_right_cm), pantorrilla_izq_cm: medida(v.calf_left_cm), pantorrilla_der_cm: medida(v.calf_right_cm), brazo_izq_cm: medida(v.arm_left_cm), brazo_der_cm: medida(v.arm_right_cm), espalda_cm: medida(v.back_cm), notas: v.notes ?? "", detalles_json: JSON.stringify(v.details ?? {}), informe_cliente: v.report_client ?? "", informe_staff: v.report_staff ?? "", informe_iso: v.report_at ?? "", foto_frente: v.photo_front ?? "", foto_lado: v.photo_side ?? "", foto_espalda: v.photo_back ?? "", creado_iso: v.created_at })),
       [SHEETS.packageSessions]: data.package_sessions.map((r) => ({ id: r.id, paquete_id: r.package_id, cliente_id: r.client_id, cita_id: r.appointment_id ?? "", usado_iso: r.used_at ?? "", vence_iso: r.expires_at ?? "", creado_iso: r.created_at })),
       [SHEETS.payments]: payments.map((p) => ({ id: p.id, fecha_iso: p.paid_at, cliente_id: p.client_id ?? "", cliente: clientName.get(p.client_id) ?? "", servicio_id: p.service_id ?? "", servicio: serviceName.get(p.service_id) ?? "", tratamiento_id: p.treatment_id ?? "", cita_id: p.appointment_id ?? "", abono_centavos: p.amount_cents, abono: p.amount_cents / 100, total_centavos: p.total_cents ?? "", total: (p.total_cents ?? 0) / 100, metodo: p.method, banco: p.bank ?? "", estado: p.status, notas: p.notes ?? "", creado_iso: p.created_at })),
       [SHEETS.expenses]: data.expenses.map((e) => ({ id: e.id, fecha_iso: e.spent_at, categoria: e.category, descripcion: e.description, importe_centavos: e.amount_cents, importe: e.amount_cents / 100, metodo: e.method, proveedor: e.supplier ?? "", notas: e.notes ?? "", creado_iso: e.created_at })),
@@ -141,7 +177,7 @@ export const importFullBackup = createServerFn({ method: "POST" })
     const sb = context.supabase as any;
     const get = (name: string): Row[] => (Object.entries(data.sheets).find(([key]) => norm(key) === norm(name))?.[1] as Row[] | undefined) ?? [];
     if (!get(SHEETS.clients).length && !get(SHEETS.services).length && !get(SHEETS.appointments).length) throw new Error("El archivo no parece ser una copia válida de ELEVA");
-    const sections: Record<string, Count> = Object.fromEntries(["negocio", "clientes", "servicios", "profesionales", "servicios_profesionales", "paquetes", "tratamientos", "citas", "sesiones_paquete", "pagos", "gastos", "notas", "horarios", "bloqueos", "notificaciones"].map((k) => [k, result()]));
+    const sections: Record<string, Count> = Object.fromEntries(["negocio", "clientes", "servicios", "profesionales", "servicios_profesionales", "paquetes", "tratamientos", "citas", "valoraciones", "sesiones_paquete", "pagos", "gastos", "notas", "horarios", "bloqueos", "notificaciones"].map((k) => [k, result()]));
     const warnings: string[] = [];
 
     const merge = async (table: string, rows: Row[], key: string, build: (r: Row) => Row | null, natural: (r: Row, existing: any[]) => any | undefined, map?: Map<string, string>) => {
@@ -221,6 +257,68 @@ export const importFullBackup = createServerFn({ method: "POST" })
     const { migrateInlineSignatures } = await import("./signatures.server");
     await migrateInlineSignatures(businessId);
     const apptsNow = (await sb.from("appointments").select("*").eq("business_id", businessId)).data ?? [];
+    // Las valoraciones van despues de citas y tratamientos porque cuelgan de
+    // los dos. Es historia clinica, asi que se escribe entera o se omite la
+    // fila con aviso: nunca a medias.
+    await merge(
+      "assessments",
+      get(SHEETS.assessments),
+      "valoraciones",
+      (r) => {
+        const client_id = resolve(r, ["cliente_id"], ["cliente"], clientMap, clientsNow, (x) => [x.full_name, x.last_name ?? ""].join(" ").trim());
+        if (!client_id) { warnings.push("Valoración omitida: cliente no encontrado"); return null; }
+        const oldTreatment = pick(r, ["tratamiento_id"]);
+        const oldAppt = pick(r, ["cita_id"]);
+        return {
+          created_by: context.userId,
+          client_id,
+          treatment_id: oldTreatment ? treatmentMap.get(oldTreatment) ?? treatmentsNow.find((x: any) => x.id === oldTreatment)?.id ?? null : null,
+          appointment_id: oldAppt ? apptMap.get(oldAppt) ?? apptsNow.find((x: any) => x.id === oldAppt)?.id ?? null : null,
+          stage: pick(r, ["etapa", "stage"]) || "inicial",
+          category: pick(r, ["categoria", "category"]) || "corporal",
+          recorded_at: iso(pick(r, ["registrado_iso", "registrado", "recorded_at"])) ?? undefined,
+          age_years: medidaIn(r, ["edad", "age_years"]) === null ? null : Math.round(medidaIn(r, ["edad", "age_years"])!),
+          sex: pick(r, ["sexo", "sex"]) || null,
+          weight_kg: medidaIn(r, ["peso_kg", "peso"]),
+          height_cm: medidaIn(r, ["estatura_cm", "estatura"]),
+          body_fat_pct: medidaIn(r, ["grasa_pct", "grasa"]),
+          muscle_mass_pct: medidaIn(r, ["musculo_pct", "musculo"]),
+          blood_pressure: pick(r, ["presion_arterial", "presion"]) || null,
+          neck_cm: medidaIn(r, ["cuello_cm"]),
+          bust_cm: medidaIn(r, ["busto_cm"]),
+          chest_cm: medidaIn(r, ["pecho_cm"]),
+          waist_cm: medidaIn(r, ["cintura_cm"]),
+          upper_abdomen_cm: medidaIn(r, ["abdomen_alto_cm"]),
+          lower_abdomen_cm: medidaIn(r, ["abdomen_bajo_cm"]),
+          hip_cm: medidaIn(r, ["cadera_cm"]),
+          gluteus_cm: medidaIn(r, ["gluteo_cm"]),
+          thigh_left_cm: medidaIn(r, ["muslo_izq_cm"]),
+          thigh_right_cm: medidaIn(r, ["muslo_der_cm"]),
+          calf_left_cm: medidaIn(r, ["pantorrilla_izq_cm"]),
+          calf_right_cm: medidaIn(r, ["pantorrilla_der_cm"]),
+          arm_left_cm: medidaIn(r, ["brazo_izq_cm"]),
+          arm_right_cm: medidaIn(r, ["brazo_der_cm"]),
+          back_cm: medidaIn(r, ["espalda_cm"]),
+          details: detalles(pick(r, ["detalles_json", "detalles"])),
+          notes: pick(r, ["notas", "notes"]) || null,
+          report_client: pick(r, ["informe_cliente"]) || null,
+          report_staff: pick(r, ["informe_staff"]) || null,
+          report_at: iso(pick(r, ["informe_iso"])),
+          // La ruta del deposito, no la imagen: el archivo de respaldo no las
+          // lleva dentro. Si el respaldo viene de otro proyecto la ruta no
+          // resolvera, y `signPhoto` devuelve null, que es como no tener foto.
+          photo_front: pick(r, ["foto_frente"]) || null,
+          photo_side: pick(r, ["foto_lado"]) || null,
+          photo_back: pick(r, ["foto_espalda"]) || null,
+          created_at: iso(pick(r, ["creado_iso"])) ?? undefined,
+        };
+      },
+      (r, xs) => {
+        const cid = resolve(r, ["cliente_id"], ["cliente"], clientMap, clientsNow, (x) => [x.full_name, x.last_name ?? ""].join(" ").trim());
+        const cuando = iso(pick(r, ["registrado_iso", "registrado", "recorded_at"]));
+        return xs.find((x: any) => x.client_id === cid && String(x.recorded_at ?? "") === String(cuando ?? "") && norm(x.stage ?? "") === norm(pick(r, ["etapa", "stage"])));
+      },
+    );
     const packagesNow = (await sb.from("packages").select("*").eq("business_id", businessId)).data ?? [];
     await merge("package_sessions", get(SHEETS.packageSessions), "sesiones_paquete", (r) => { const package_id = resolve(r, ["paquete_id"], [], packageMap, packagesNow, (x) => x.name); const client_id = resolve(r, ["cliente_id"], ["cliente"], clientMap, clientsNow, (x) => [x.full_name, x.last_name ?? ""].join(" ").trim()); const oldAppt = pick(r, ["cita_id"]); const appointment_id = oldAppt ? apptMap.get(oldAppt) ?? apptsNow.find((x: any) => x.id === oldAppt)?.id ?? null : null; return package_id && client_id ? { package_id, client_id, appointment_id, used_at: iso(pick(r, ["usado_iso", "used_at"])), expires_at: iso(pick(r, ["vence_iso", "expires_at"])), created_at: iso(pick(r, ["creado_iso"])) ?? undefined } : null; }, (r, xs) => { const pid = resolve(r, ["paquete_id"], [], packageMap, packagesNow, (x) => x.name); const cid = resolve(r, ["cliente_id"], [], clientMap, clientsNow, (x) => x.full_name); return xs.find((x: any) => x.package_id === pid && x.client_id === cid && String(x.used_at ?? "") === String(iso(pick(r, ["usado_iso", "used_at"])) ?? "")); });
 

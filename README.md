@@ -165,6 +165,32 @@ Después de moverlas, la fila media de `appointments` pasó de 8.034 a 250 bytes
   `node scripts/migrar-firmas.mjs --aplicar` las mueve (sin `--aplicar` solo
   enseña qué haría).
 
+## Respaldo (exportar / importar)
+
+`exportFullBackup` arma un libro de Excel con una hoja por tabla e
+`importFullBackup` lo vuelve a meter. La hoja **Control** lleva
+`version_respaldo` (hoy **4**) y una nota de qué viaja dentro y qué no. **Sube la
+versión cada vez que añadas o quites una hoja.**
+
+- **Las valoraciones (`assessments`) sí entran**, en la hoja **Valoraciones**: 39
+  columnas con las medidas, la composición corporal, los informes, las notas y
+  el `details` serializado como JSON en una celda. Antes de diciembre de 2026 la
+  tabla no estaba en la lista y la historia clínica **no se respaldaba en
+  absoluto**.
+- **Las fotos clínicas NO van dentro del archivo.** Pesan unos 300 kB cada una,
+  y en base64 troceado en columnas de 30.000 caracteres un negocio con un año de
+  historial produciría decenas de megas que `XLSX.writeFile` tiene que armar en
+  el navegador. La hoja guarda la **ruta** del depósito, no la imagen, y la hoja
+  Control lo dice explícitamente para que nadie crea que las lleva. **Las fotos
+  siguen sin respaldo propio: es lo que queda pendiente de este frente.**
+- Las firmas de consentimiento sí van dentro (ver la sección anterior): son
+  10-20 kB, caben, y son el registro legal.
+- Una medida que llega vacía se guarda como `null`, **no como 0**: en una
+  valoración corporal el cero es un dato y «sin medir» no. Por eso hay un
+  `medidaIn` aparte y no se usa `num`, que convierte el vacío en cero.
+- El orden de las fusiones importa: las valoraciones van después de clientes,
+  tratamientos y citas porque cuelgan de los tres.
+
 ## Cabeceras de seguridad
 
 Van en `vercel.json` y solo se aplican en Vercel (en `npm run dev` no están).
